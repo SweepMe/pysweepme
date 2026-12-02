@@ -309,11 +309,15 @@ class PortManager:
     def close_port(self, resource: str) -> None:
         """Closes port by resource name.
 
+        A resource without a port, e.g. an empty one or one whose port could not be created in get_port, has nothing
+        to close, so nothing happens. The disconnect after a failed connect then leaves the real cause as the error.
+
         Args:
             resource: str, name of resource e.g. "COM1"
         """
-        if self._ports[resource].port_properties["open"] is True:
-            self._ports[resource].close()
+        port = self._ports.get(resource)
+        if port is not None and port.port_properties["open"] is True:
+            port.close()
 
     @staticmethod
     def open_resourcemanager() -> None:

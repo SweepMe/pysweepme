@@ -150,3 +150,29 @@ def test_identifying_a_new_port_closes_it_again(
 
     assert manager_with_ports.is_port_open("COM9") is False
     assert resource_manager_closes == []
+
+
+@pytest.mark.parametrize("resource", ["", "COM9", "GPIB0::31::INSTR"])
+def test_closing_a_port_never_created_does_nothing(
+    manager_with_ports: PortManagerModule.PortManager,
+    resource: str,
+) -> None:
+    """close_port() of a resource without a port, empty or never created, neither raises nor creates one.
+
+    SweepMe! closes the port of a module in its disconnect phase, also after the connect failed because the Port was
+    empty or "Port '<port>' cannot be created". close_port raised KeyError: '<port>' there, which became the error of
+    the run and hid the real cause.
+    """
+    manager_with_ports.close_port(resource)
+
+    assert resource not in manager_with_ports._ports
+    assert manager_with_ports.is_port_open("COM5") is True, "the ports in use are left alone"
+
+
+def test_closing_ports_closes_open_and_leaves_closed_ones(manager_with_ports: PortManagerModule.PortManager) -> None:
+    """close_port() still closes an open port, and a closed one stays closed."""
+    manager_with_ports.close_port("COM5")
+    manager_with_ports.close_port("COM7")
+
+    assert manager_with_ports.is_port_open("COM5") is False
+    assert manager_with_ports.is_port_open("COM7") is False
