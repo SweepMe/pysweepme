@@ -39,6 +39,7 @@ from .FolderManager import getFoMa
 if TYPE_CHECKING:
     from collections.abc import Hashable
 
+    from pysweepme.device_info import DeviceInfo
     from pysweepme.Ports import Port
 
 _config = ConfigParser()
@@ -526,6 +527,18 @@ class EmptyDevice:
     def get_port(self) -> Port | None:
         """Get the port of the device."""
         return self.port
+
+    def get_device_info(self) -> DeviceInfo:
+        """Return the instrument's manufacturer, model, serial number, firmware and calibration dates.
+
+        A driver overrides this and fills the keys of DeviceInfo that its instrument reports, leaving the others out;
+        pysweepme.device_info has the rules. The default returns {}, so a host can call it on every driver.
+
+        It is deliberately not a @command here: a decorated method on EmptyDevice would make every driver count as one
+        that declares its commands. A driver declares its own override, e.g. with @command(returns=("device_info",),
+        reads="state").
+        """
+        return {}
 
     ## can be used by device class to be triggered by button find_Ports
     # def find_Ports(self):

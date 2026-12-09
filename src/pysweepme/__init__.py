@@ -34,6 +34,7 @@ from . import (
     PortManager,
     Ports,
     commands,
+    device_info,
     driver_versions,
 )
 
@@ -70,6 +71,7 @@ __all__ = [
     "close_port",
     "commands",
     "debug",
+    "device_info",
     "driver_versions",
     "error",
     "get_driver",
