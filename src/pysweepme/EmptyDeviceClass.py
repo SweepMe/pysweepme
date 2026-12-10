@@ -529,7 +529,7 @@ class EmptyDevice:
         return self.port
 
     def get_device_info(self) -> DeviceInfo:
-        """Return the instrument's manufacturer, model, serial number, firmware and calibration dates.
+        """Return the instrument's manufacturer, model, serial number, firmware version and calibration record.
 
         A driver overrides this and fills the keys of DeviceInfo that its instrument reports, leaving the others out;
         pysweepme.device_info has the rules. The default returns {}, so a host can call it on every driver.

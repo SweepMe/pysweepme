@@ -9,7 +9,7 @@ import textwrap
 from typing import TYPE_CHECKING
 
 from pysweepme.commands import command, describe_commands
-from pysweepme.device_info import DeviceInfo
+from pysweepme.device_info import CalibrationInfo, DeviceInfo
 from pysweepme.EmptyDeviceClass import EmptyDevice
 
 if TYPE_CHECKING:
@@ -35,12 +35,13 @@ class Reporting(EmptyDevice):
     @command(returns=("device_info",), reads="state")
     def get_device_info(self) -> DeviceInfo:
         """Split the identification into the DeviceInfo keys."""
-        manufacturer, model, serial, firmware = self.get_identification().split(",")
+        manufacturer, model, serial_number, firmware_version = self.get_identification().split(",")
         return {
             "manufacturer": manufacturer,
             "model": model,
-            "serial": serial,
-            "firmware": firmware,
+            "serial_number": serial_number,
+            "firmware_version": firmware_version,
+            "calibration": {"date": "2026-03-31", "due": "2027-03-31", "count": 7, "note": "CERT-0001"},
             "extra": {"hardware_version": "B"},
         }
 
@@ -76,13 +77,16 @@ def test_device_info_is_ready_for_json() -> None:
     info = Reporting().get_device_info()
     assert json.loads(json.dumps(info)) == info
     assert info["extra"] == {"hardware_version": "B"}
+    assert isinstance(json.loads(json.dumps(info))["calibration"]["count"], int)
 
 
 def test_every_key_is_optional() -> None:
     """DeviceInfo has the documented keys, and a driver may leave out any of them."""
-    keys = {"manufacturer", "model", "serial", "firmware", "calibration_date", "calibration_due", "extra"}
+    keys = {"manufacturer", "model", "serial_number", "firmware_version", "calibration", "extra"}
     assert DeviceInfo.__optional_keys__ == keys
     assert DeviceInfo.__required_keys__ == frozenset()
+    assert CalibrationInfo.__optional_keys__ == {"date", "due", "count", "note"}
+    assert CalibrationInfo.__required_keys__ == frozenset()
 
 
 def test_a_driver_that_imports_device_info_for_type_checkers_only(tmp_path: Path) -> None:
