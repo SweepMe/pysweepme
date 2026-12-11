@@ -1,4 +1,4 @@
-"""Tests of get_device_info: the default of EmptyDevice, a driver's declared override and the DeviceInfo keys."""
+"""Tests of get_device_info: the default from get_identification, parse_identification, overrides and the keys."""
 
 from __future__ import annotations
 
@@ -9,52 +9,137 @@ import textwrap
 from typing import TYPE_CHECKING
 
 from pysweepme.commands import command, describe_commands
-from pysweepme.device_info import CalibrationInfo, DeviceInfo
+from pysweepme.device_info import CalibrationInfo, DeviceInfo, parse_identification
 from pysweepme.EmptyDeviceClass import EmptyDevice
 
 if TYPE_CHECKING:
     from pathlib import Path
 
+    import pytest
+
+
+IDN = "Maker Inc,M100,SN0001,1.2.3"
+
 
 class Plain(EmptyDevice):
-    """An older driver without @command that does not override get_device_info."""
+    """An older driver without @command and without get_identification."""
 
     def get_voltage(self) -> float:
         """Measure the voltage."""
         return 1.0
 
 
+class Identifying(EmptyDevice):
+    """A released driver with a plain get_identification and no get_device_info of its own."""
+
+    def __init__(self, answer: object = IDN) -> None:
+        """Answer with the given identification."""
+        super().__init__()
+        self.answer = answer
+        self.calls = 0
+
+    def get_identification(self) -> object:
+        """Return the identification as the instrument would."""
+        self.calls += 1
+        return self.answer
+
+
 class Reporting(EmptyDevice):
-    """A driver that declares its commands and reports its instrument."""
+    """A driver that declares its commands and adds the calibration record to the default's answer."""
 
     @command(returns=("identification",), reads="state")
     def get_identification(self) -> str:
         """Return the raw identification."""
-        return "Maker Inc,M100,SN0001,1.2.3"
+        return f"{IDN}\n"
 
     @command(returns=("device_info",), reads="state")
     def get_device_info(self) -> DeviceInfo:
-        """Split the identification into the DeviceInfo keys."""
-        manufacturer, model, serial_number, firmware_version = self.get_identification().split(",")
-        return {
-            "manufacturer": manufacturer,
-            "model": model,
-            "serial_number": serial_number,
-            "firmware_version": firmware_version,
-            "calibration": {"date": "2026-03-31", "due": "2027-03-31", "count": 7, "note": "CERT-0001"},
-            "extra": {"hardware_version": "B"},
-        }
+        """Add the calibration record to what the identification holds."""
+        info = super().get_device_info()
+        info["calibration"] = {"date": "2026-03-31", "due": "2027-03-31", "count": 7, "note": "CERT-0001"}
+        return info
 
 
-def test_default_returns_an_empty_dict() -> None:
-    """A driver that does not override get_device_info reports nothing, and every call gets a dict of its own."""
+def test_parse_an_ieee_488_2_identification() -> None:
+    """Four comma-separated fields give their keys and the stripped raw answer."""
+    assert parse_identification(f"  {IDN}\r\n") == {
+        "identification": IDN,
+        "manufacturer": "Maker Inc",
+        "model": "M100",
+        "serial_number": "SN0001",
+        "firmware_version": "1.2.3",
+    }
+
+
+def test_parse_leaves_out_fields_that_are_not_reported() -> None:
+    """A field of "0" or an empty field is left out; the others keep their spelling and leading zeros."""
+    assert parse_identification("Maker Inc, M100 ,0,") == {
+        "identification": "Maker Inc, M100 ,0,",
+        "manufacturer": "Maker Inc",
+        "model": "M100",
+    }
+    assert parse_identification("maker,m1,0042,v1")["serial_number"] == "0042"
+
+
+def test_parse_keeps_only_what_is_certain() -> None:
+    """An answer that is not four fields gives identification alone, an empty answer nothing."""
+    assert parse_identification("MS01 v1.3") == {"identification": "MS01 v1.3"}
+    assert parse_identification("a,b,c,d,e") == {"identification": "a,b,c,d,e"}
+    assert parse_identification(" \n") == {}
+
+
+def test_without_get_identification_the_default_returns_an_empty_dict() -> None:
+    """A driver without get_identification reports nothing, and every call gets a dict of its own."""
     device = Plain()
     info = device.get_device_info()
     assert info == {}
     info["model"] = "changed"
     assert device.get_device_info() == {}
     assert not Plain.is_function_overwritten("get_device_info")
-    assert Reporting.is_function_overwritten("get_device_info")
+
+
+def test_the_default_splits_the_drivers_own_identification() -> None:
+    """A released driver reports its instrument through its get_identification, without a change."""
+    device = Identifying()
+    assert device.get_device_info() == parse_identification(IDN)
+    assert device.calls == 1
+    assert Identifying(" Maker,M2 ").get_device_info() == {"identification": "Maker,M2"}
+
+
+def test_the_default_never_breaks_on_an_old_get_identification() -> None:
+    """An answer that is no str, or an empty one, gives {}."""
+    for answer in (None, 42, b"Maker Inc,M100,SN0001,1.2.3", ["Maker Inc"], ""):
+        assert Identifying(answer).get_device_info() == {}
+
+
+def test_the_default_gives_an_empty_dict_when_get_identification_raises(capsys: pytest.CaptureFixture[str]) -> None:
+    """A failing get_identification, e.g. before connect(), gives {} and one debug line instead of an error."""
+
+    class Failing(EmptyDevice):
+        def get_identification(self) -> str:
+            msg = "port not open"
+            raise ConnectionError(msg)
+
+    assert Failing().get_device_info() == {}
+    assert "Failing.get_identification() raised ConnectionError: port not open" in capsys.readouterr().out
+
+
+def test_the_default_does_not_call_a_get_identification_that_needs_arguments() -> None:
+    """get_identification(channel) cannot be called without guessing, so the default does not call it."""
+    calls = []
+
+    class Channels(EmptyDevice):
+        def get_identification(self, channel: int) -> str:
+            calls.append(channel)
+            return IDN
+
+    class Optional(EmptyDevice):
+        def get_identification(self, channel: int = 1, *args: object, **kwargs: object) -> str:  # noqa: ARG002
+            return IDN
+
+    assert Channels().get_device_info() == {}
+    assert calls == []
+    assert Optional().get_device_info() == parse_identification(IDN)
 
 
 def test_the_default_leaves_an_undeclared_driver_undeclared() -> None:
@@ -72,17 +157,18 @@ def test_a_declared_override_is_a_state_reader() -> None:
     assert (spec.kind, spec.returns, spec.reads, spec.declared) == ("read", ("device_info",), "state", True)
 
 
-def test_device_info_is_ready_for_json() -> None:
-    """The dictionary a driver returns goes into a JSON file unchanged and comes back equal."""
+def test_an_override_extends_the_default_and_is_ready_for_json() -> None:
+    """An override that adds the calibration record keeps the identification keys; JSON round trip is equal."""
     info = Reporting().get_device_info()
+    assert info["identification"] == IDN
+    assert info["serial_number"] == "SN0001"
     assert json.loads(json.dumps(info)) == info
-    assert info["extra"] == {"hardware_version": "B"}
     assert isinstance(json.loads(json.dumps(info))["calibration"]["count"], int)
 
 
-def test_every_key_is_optional() -> None:
-    """DeviceInfo has the documented keys, and a driver may leave out any of them."""
-    keys = {"manufacturer", "model", "serial_number", "firmware_version", "calibration", "extra"}
+def test_the_keys_are_those_of_the_session_format() -> None:
+    """DeviceInfo has exactly the documented keys, and a driver may leave out any of them."""
+    keys = {"manufacturer", "model", "identification", "serial_number", "firmware_version", "calibration"}
     assert DeviceInfo.__optional_keys__ == keys
     assert DeviceInfo.__required_keys__ == frozenset()
     assert CalibrationInfo.__optional_keys__ == {"date", "due", "count", "note"}
