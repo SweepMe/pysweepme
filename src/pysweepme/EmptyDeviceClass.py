@@ -34,6 +34,8 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 from pysweepme.UserInterface import message_balloon, message_box, message_info, message_log
 
+from .device_info import parse_identification
+from .ErrorMessage import debug
 from .FolderManager import getFoMa
 
 if TYPE_CHECKING:
@@ -529,16 +531,43 @@ class EmptyDevice:
         return self.port
 
     def get_device_info(self) -> DeviceInfo:
-        """Return the instrument's manufacturer, model, serial number, firmware version and calibration record.
+        """Return the instrument's manufacturer, model, identification, serial number, firmware version and calibration.
 
-        A driver overrides this and fills the keys of DeviceInfo that its instrument reports, leaving the others out;
-        pysweepme.device_info has the rules. The default returns {}, so a host can call it on every driver.
+        The default reads the driver's own get_identification() and splits its answer with
+        pysweepme.device_info.parse_identification(), so every driver with a get_identification() reports its
+        instrument without a change. It never asks the instrument itself, and it must never make a run look broken:
 
-        It is deliberately not a @command here: a decorated method on EmptyDevice would make every driver count as one
-        that declares its commands. A driver declares its own override, e.g. with @command(returns=("device_info",),
-        reads="state").
+        - A driver without get_identification(), or one whose get_identification() needs arguments, gives {} without
+          a call.
+        - A get_identification() that raises an Exception gives {}; one debug line names the exception.
+        - An answer that is not a str gives {}.
+
+        A driver overrides this only to report what its identification does not hold, e.g. its calibration record;
+        pysweepme.device_info has the rules. It is deliberately not a @command here: a decorated method on EmptyDevice
+        would make every driver count as one that declares its commands. A driver declares its own override, e.g. with
+        @command(returns=("device_info",), reads="state").
         """
-        return {}
+        get_identification = getattr(self, "get_identification", None)
+        if not callable(get_identification):
+            return {}
+        try:
+            parameters = inspect.signature(get_identification).parameters.values()
+        except (TypeError, ValueError):
+            return {}
+        variadic = (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)
+        if any(parameter.default is parameter.empty and parameter.kind not in variadic for parameter in parameters):
+            return {}
+        try:
+            identification = get_identification()
+        except Exception as exception:  # noqa: BLE001 - an old driver's failing query must not stop the host
+            debug(
+                f"get_device_info: {type(self).__name__}.get_identification() raised "
+                f"{type(exception).__name__}: {exception}. No device info.",
+            )
+            return {}
+        if not isinstance(identification, str):
+            return {}
+        return parse_identification(identification)
 
     ## can be used by device class to be triggered by button find_Ports
     # def find_Ports(self):
