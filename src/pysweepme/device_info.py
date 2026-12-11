@@ -32,17 +32,20 @@ comma-separated fields of IEEE 488.2 (*IDN?) also gives manufacturer, model, ser
 driver without get_identification() gets {}, since the default never asks the instrument itself.
 
 A driver overrides get_device_info() only to report what its identification does not hold, e.g. a serial number from
-a separate query or the calibration record; it starts from `super().get_device_info()` or calls parse_identification()
-itself. Either way:
+a separate query, the calibration record or a hardware revision; it starts from `super().get_device_info()` or calls
+parse_identification() itself. Either way:
 
-- The keys are the ones below, those of SweepMe!'s session format, and no others.
+- The keys are the ones below: those of SweepMe!'s session format, and `extra` for everything else.
 - A key the instrument does not report is left out, never set to None, "" or a guess; a host that needs every key
   fills the missing ones itself. `calibration` is left out as a whole when the instrument reports none of it.
 - Every value is a string with surrounding whitespace removed and otherwise as the instrument reports it: no change of
   case or spelling ("Rigol Technologies" stays as it is), a numeric serial number becomes "123" with leading zeros
   kept. The one number is the calibration count, an int.
-- Dates are ISO 8601 (YYYY-MM-DD); the driver converts the instrument's format and leaves out a date it cannot read
-  unambiguously. `calibration` holds only what the instrument itself stores.
+- Dates are ISO 8601 (YYYY-MM-DD); the driver converts the instrument's format. A date it cannot read unambiguously
+  goes into `extra` as reported instead. `calibration` holds only what the instrument itself stores.
+- Everything else the instrument reports goes into `extra`, e.g. a hardware revision or an FPGA version, as strings
+  under snake_case names. A host decides what it stores of `extra`: the session format has no place for it, so
+  SweepMe! does not write it for now.
 
 So the dictionary is ready for JSON as it is. Because a TypedDict is a plain dict at run time, a driver can import
 DeviceInfo for type checkers only (`if TYPE_CHECKING:`) and still load with a pysweepme that does not have this module.
@@ -89,6 +92,9 @@ class DeviceInfo(TypedDict, total=False):
 
     calibration: CalibrationInfo
     """The instrument's own calibration record: date, due, count and note."""
+
+    extra: dict[str, str]
+    """Everything else the instrument reports, as strings under snake_case names, e.g. {"hardware_version": "v1.3"}."""
 
 
 IdentificationField = Literal["manufacturer", "model", "serial_number", "firmware_version"]

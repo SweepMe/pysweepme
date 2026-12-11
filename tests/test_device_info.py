@@ -54,9 +54,10 @@ class Reporting(EmptyDevice):
 
     @command(returns=("device_info",), reads="state")
     def get_device_info(self) -> DeviceInfo:
-        """Add the calibration record to what the identification holds."""
+        """Add the calibration record and a hardware revision to what the identification holds."""
         info = super().get_device_info()
         info["calibration"] = {"date": "2026-03-31", "due": "2027-03-31", "count": 7, "note": "CERT-0001"}
+        info["extra"] = {"hardware_version": "B"}
         return info
 
 
@@ -164,11 +165,12 @@ def test_an_override_extends_the_default_and_is_ready_for_json() -> None:
     assert info["serial_number"] == "SN0001"
     assert json.loads(json.dumps(info)) == info
     assert isinstance(json.loads(json.dumps(info))["calibration"]["count"], int)
+    assert info["extra"] == {"hardware_version": "B"}
 
 
-def test_the_keys_are_those_of_the_session_format() -> None:
-    """DeviceInfo has exactly the documented keys, and a driver may leave out any of them."""
-    keys = {"manufacturer", "model", "identification", "serial_number", "firmware_version", "calibration"}
+def test_the_keys_and_that_every_key_is_optional() -> None:
+    """DeviceInfo has the keys of the session format plus extra, and a driver may leave out any of them."""
+    keys = {"manufacturer", "model", "identification", "serial_number", "firmware_version", "calibration", "extra"}
     assert DeviceInfo.__optional_keys__ == keys
     assert DeviceInfo.__required_keys__ == frozenset()
     assert CalibrationInfo.__optional_keys__ == {"date", "due", "count", "note"}
