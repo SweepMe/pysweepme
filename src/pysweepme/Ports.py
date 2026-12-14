@@ -1995,11 +1995,13 @@ class PrologixGPIBcontroller:
 
             else:
                 if self._current_gpib_ID != ID:
-                    self._current_gpib_ID = str(ID)
+                    # the address of the controller is unknown until '++addr' has been written
+                    self._current_gpib_ID = None
 
                     # set to current GPIB address
                     # calls 'write' again, but as the command starts with '++' will not lead to an endless iteration
-                    self.write(f"++addr {self._current_gpib_ID}")
+                    self.write(f"++addr {ID}")
+                    self._current_gpib_ID = str(ID)
 
                 # some special characters need to be escaped before sending
                 # we start to replace ESC as it will be added by other commands as well

@@ -37,6 +37,7 @@ class FakeOpenSerial(serial.Serial):
         self.write_timeouts_used: list[float | None] = []
         self.output_buffer_resets = 0
         self.blocked = False
+        self.accepted_writes: int | None = None  # with a number, the writes after that many block
         super().__init__()
         self.is_open = True
 
@@ -47,7 +48,7 @@ class FakeOpenSerial(serial.Serial):
     def write(self, data: Buffer) -> int:
         """Record the data and the write timeout, or raise a write timeout if the port is blocked."""
         self.write_timeouts_used.append(self.write_timeout)
-        if self.blocked:
+        if self.blocked or (self.accepted_writes is not None and len(self.written) >= self.accepted_writes):
             msg = "Write timeout"
             raise serial.SerialTimeoutException(msg)
         self.written.append(bytes(data))
@@ -197,3 +198,60 @@ def test_prologix_controller_write_timeout() -> None:
 
     with pytest.raises(WriteTimeoutError, match=r"Port 'Prologix' with ID 'COM99' does not respond"):
         controller.write("++ifc")
+
+
+def make_prologix_controller() -> tuple[PrologixGPIBcontroller, FakeOpenSerial]:
+    """Create a Prologix controller with a fake serial port and the port properties of the GPIB addresses 3 and 5."""
+    controller = PrologixGPIBcontroller("COM99")
+    fake_serial = FakeOpenSerial()
+    fake_serial.write_timeout = SERIAL_MIN_WRITE_TIMEOUT
+    controller.port = fake_serial
+    controller.ID_port_properties = {"3": {"encoding": "latin-1"}, "5": {"encoding": "latin-1"}}
+    return controller, fake_serial
+
+
+def test_prologix_sends_address_once() -> None:
+    """The GPIB address is sent before the first command to an address only."""
+    controller, fake_serial = make_prologix_controller()
+
+    controller.write("*IDN?", "5")
+    controller.write("*IDN?", "5")
+
+    assert fake_serial.written == [b"++addr 5\n", b"*IDN?\n", b"*IDN?\n"]
+
+
+@pytest.mark.parametrize("previous_address", [None, "3"])
+def test_prologix_resends_address_after_address_write_timeout(previous_address: str | None) -> None:
+    """If writing '++addr' times out, the next command to that or the previous address sends '++addr' again."""
+    controller, fake_serial = make_prologix_controller()
+    if previous_address is not None:
+        controller.write("*CLS", previous_address)
+    fake_serial.written.clear()
+
+    fake_serial.blocked = True
+    with pytest.raises(WriteTimeoutError):
+        controller.write("*IDN?", "5")
+    fake_serial.blocked = False
+
+    controller.write("*IDN?", "5")
+    if previous_address is not None:
+        controller.write("*CLS", previous_address)
+
+    expected = [b"++addr 5\n", b"*IDN?\n"]
+    if previous_address is not None:
+        expected += [f"++addr {previous_address}\n".encode(), b"*CLS\n"]
+    assert fake_serial.written == expected
+
+
+def test_prologix_keeps_address_after_command_write_timeout() -> None:
+    """If '++addr' was written and only the command times out, the controller is at the new address already."""
+    controller, fake_serial = make_prologix_controller()
+    fake_serial.accepted_writes = 1  # '++addr 5' passes, the command blocks
+
+    with pytest.raises(WriteTimeoutError):
+        controller.write("*IDN?", "5")
+    fake_serial.accepted_writes = None
+
+    controller.write("*IDN?", "5")
+
+    assert fake_serial.written == [b"++addr 5\n", b"*IDN?\n"]
