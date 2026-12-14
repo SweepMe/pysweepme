@@ -30,8 +30,8 @@ class FakeOpenSerial(serial.Serial):
     that pyserial does when a setting of an open port changes is counted.
     """
 
-    def __init__(self) -> None:
-        """Create the closed port object, then mark it open."""
+    def __init__(self, port: str = "COM99") -> None:
+        """Create the closed port object with the name port, then mark it open."""
         self.reconfigurations = 0
         self.written: list[bytes] = []
         self.write_timeouts_used: list[float | None] = []
@@ -39,6 +39,7 @@ class FakeOpenSerial(serial.Serial):
         self.blocked = False
         self.accepted_writes: int | None = None  # with a number, the writes after that many block
         super().__init__()
+        self.port = port
         self.is_open = True
 
     def _reconfigure_port(self, *_args: object, **_kwargs: object) -> None:
@@ -109,7 +110,7 @@ def test_blocked_write_raises_write_timeout_error(method: str, cmd: str | bytes)
     port, fake_serial = make_com_port()
     fake_serial.blocked = True
 
-    with pytest.raises(WriteTimeoutError, match=r"Port 'COM' with ID 'COM99' does not respond") as exc_info:
+    with pytest.raises(WriteTimeoutError, match=r"Port COM99 does not respond") as exc_info:
         getattr(port, method)(cmd)
 
     assert isinstance(exc_info.value, TimeoutError)
@@ -180,7 +181,7 @@ def test_no_write_timeout_keeps_blocking_write() -> None:
     fake_serial = FakeOpenSerial()
     fake_serial.write_timeout = None
 
-    write_serial(fake_serial, b"x" * 20_000, "COM", "COM99")
+    write_serial(fake_serial, b"x" * 20_000)
 
     assert fake_serial.write_timeouts_used == [None]
     assert fake_serial.write_timeout is None
@@ -196,7 +197,7 @@ def test_prologix_controller_write_timeout() -> None:
     fake_serial.blocked = True
     controller.port = fake_serial
 
-    with pytest.raises(WriteTimeoutError, match=r"Port 'Prologix' with ID 'COM99' does not respond"):
+    with pytest.raises(WriteTimeoutError, match=r"Port COM99 does not respond"):
         controller.write("++ifc")
 
 
