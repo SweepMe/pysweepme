@@ -618,6 +618,70 @@ class IncompleteMessageError(TimeoutError):
         super().__init__(msg)
 
 
+class WriteTimeoutError(TimeoutError):
+    """Raised if a serial port does not accept the written data within its write timeout.
+
+    This happens, e.g., if hardware flow control holds the data back or nothing receives it at the other end. The
+    unsent rest of the data is discarded and the port stays open.
+    """
+
+    def __init__(self, port_type: str, port_id: str, count: int, write_timeout: float) -> None:
+        """Create the error with the number of bytes to write and the write timeout in s."""
+        self.count = count
+        self.write_timeout = write_timeout
+
+        msg = (
+            f"Port '{port_type}' with ID '{port_id}' does not respond: writing {count} bytes did not finish within "
+            f"{write_timeout:g} s.\nCheck the connection and the port properties, e.g. baudrate and flow control "
+            f"(rtscts, xonxoff, dsrdtr)."
+        )
+        super().__init__(msg)
+
+
+SERIAL_MIN_WRITE_TIMEOUT = 5.0
+"""Minimum time in s that a serial port may take to accept a write before a WriteTimeoutError is raised."""
+
+
+def get_serial_transmission_time(serial_port: serial.Serial, count: int) -> float:
+    """Return the time in s that sending count bytes takes at the baudrate and frame format of serial_port."""
+    parity_bits = 0 if serial_port.parity == serial.PARITY_NONE else 1
+    bits_per_byte = 1 + serial_port.bytesize + parity_bits + serial_port.stopbits  # 1 is the start bit
+    return count * bits_per_byte / serial_port.baudrate
+
+
+def write_serial(serial_port: serial.Serial, data: bytes, port_type: str, port_id: str) -> None:
+    """Write data to a pyserial port and raise a WriteTimeoutError if it is not accepted in time.
+
+    The write timeout set on serial_port is raised for this write to twice the transmission time of data if that is
+    longer, so that a large block at a low baudrate does not time out. Setting the write timeout of an open port
+    reconfigures the port, so short writes keep it unchanged. Without a write timeout (None), it blocks as pyserial
+    does. After a timeout, the unsent rest of data is discarded and the port stays open.
+
+    Args:
+        serial_port: The open pyserial port.
+        data: The bytes to write.
+        port_type: The port type shown in the error message, e.g. "COM".
+        port_id: The port ID shown in the error message, e.g. "COM3".
+    """
+    write_timeout = serial_port.write_timeout
+    needed_timeout = write_timeout
+    if write_timeout:
+        needed_timeout = max(write_timeout, 2 * get_serial_transmission_time(serial_port, len(data)))
+        if needed_timeout > write_timeout:
+            serial_port.write_timeout = needed_timeout
+
+    try:
+        serial_port.write(data)
+    except serial.SerialTimeoutException as exc:
+        with contextlib.suppress(serial.SerialException):
+            serial_port.reset_output_buffer()
+        raise WriteTimeoutError(port_type, port_id, len(data), float(needed_timeout or 0)) from exc
+    finally:
+        if needed_timeout != write_timeout:
+            with contextlib.suppress(serial.SerialException):
+                serial_port.write_timeout = write_timeout
+
+
 class MessageLengthError(ValueError):
     """Raised by Port.read(digits) on COM ports if decoding or stripping changed the length of the message.
 
@@ -1599,8 +1663,10 @@ class COMport(Port):
     #                             })
 
     def refresh_port(self) -> None:
+        """Apply the port properties to the pyserial port, including the write timeout of get_write_timeout()."""
         self.port.port = str(self.port_properties["ID"])
         self.port.timeout = float(self.port_properties["timeout"])
+        self.port.write_timeout = self.get_write_timeout()
         self.port.baudrate = int(self.port_properties["baudrate"])
         self.port.bytesize = int(self.port_properties["bytesize"])
         self.port.parity = str(self.port_properties["parity"])
@@ -1610,6 +1676,14 @@ class COMport(Port):
         self.port.dsrdtr = bool(self.port_properties["dsrdtr"])
         self.port.rts = bool(self.port_properties["rts"])
         self.port.dtr = bool(self.port_properties["dtr"])
+
+    def get_write_timeout(self) -> float:
+        """Return the time in s that the port may take to accept a write: the read timeout, but at least 5 s.
+
+        Large blocks get more time, see write_serial(). A device that holds back data with flow control while it is
+        busy usually has a long read timeout as well.
+        """
+        return max(float(self.port_properties["timeout"]), SERIAL_MIN_WRITE_TIMEOUT)
 
     def open_internal(self) -> None:
         self.refresh_port()
@@ -1629,7 +1703,11 @@ class COMport(Port):
         self.port.reset_input_buffer()
         self.port.reset_output_buffer()
 
-    def write_internal(self, cmd) -> None:
+    def write_internal(self, cmd: str | bytes | bytearray) -> None:
+        """Encode cmd and send it with the EOL, after the write delay.
+
+        Bytes are sent as they are, and the encoded EOL is appended. With 'raw_write', cmd must be bytes.
+        """
         while time.perf_counter() - self.actualwritetime < self.port_properties["delay"]:
             time.sleep(0.01)
 
@@ -1638,17 +1716,17 @@ class COMport(Port):
         else:
             eol = self.port_properties["EOL"]
 
-        if not self.port_properties["raw_write"]:
-            try:
-                cmd_bytes = (cmd + eol).encode(self.port_properties["encoding"])
-            except:
-                cmd_bytes = cmd + eol.encode(self.port_properties["encoding"])
-
-        else:
+        encoding = self.port_properties["encoding"]
+        if isinstance(cmd, (bytes, bytearray)):
             # with raw_write, cmd is sent as is, but the encoded eol/terminator is still appended
-            cmd_bytes = cmd + eol.encode(self.port_properties["encoding"])
+            cmd_bytes = bytes(cmd) + eol.encode(encoding)
+        elif self.port_properties["raw_write"]:
+            msg = f"With the port property 'raw_write', write() needs bytes, not {type(cmd).__name__}."
+            raise TypeError(msg)
+        else:
+            cmd_bytes = (cmd + eol).encode(encoding)
 
-        self.port.write(cmd_bytes)
+        write_serial(self.port, cmd_bytes, self.port_properties["type"], self.port_properties["ID"])
 
         self.actualwritetime = time.perf_counter()
 
@@ -1718,7 +1796,7 @@ class COMport(Port):
         while time.perf_counter() - self.actualwritetime < self.port_properties["delay"]:
             time.sleep(0.01)
 
-        self.port.write(cmd)
+        write_serial(self.port, cmd, self.port_properties["type"], self.port_properties["ID"])
 
         self.actualwritetime = time.perf_counter()
 
@@ -1816,7 +1894,8 @@ class COMport(Port):
 
 
 class PrologixGPIBcontroller:
-    def __init__(self, address) -> None:
+    def __init__(self, address: str) -> None:
+        """Prepare the serial port of the Prologix controller at address, e.g. a COM port, without opening it."""
         # basically the address could be used for COM ports but also for Ethernet
         # at the moment, only COM is supported, but Ethernet could be added later
         self._address: str = ""
@@ -1829,6 +1908,7 @@ class PrologixGPIBcontroller:
         self.port = serial.Serial()
         self.port.port = self.get_address()
         self.port.baudrate = 115200  # fixed, Prologix adapter automatically recognize the baudrate (tested with v6.0)
+        self.port.write_timeout = SERIAL_MIN_WRITE_TIMEOUT
 
         self.terminator_character = {
             "\r\n": 0,
@@ -1904,9 +1984,10 @@ class PrologixGPIBcontroller:
         if self.port.is_open:
             self.port.close()
 
-    def write(self, cmd="", ID="") -> None:
-        """Sends a non-empty command string to the prologix controller
-        and changes the GPIB address if needed beforehand.
+    def write(self, cmd: str = "", ID: str = "") -> None:
+        """Send a non-empty command string to the Prologix controller, changing the GPIB address before if needed.
+
+        A WriteTimeoutError is raised if the controller does not accept the command in time.
         """
         if cmd != "":
             if ID == "" or cmd.startswith("++"):
@@ -1931,7 +2012,7 @@ class PrologixGPIBcontroller:
                 msg = (cmd + "\n").encode(self.ID_port_properties[ID]["encoding"])
 
             # print("write:", msg)
-            self.port.write(msg)
+            write_serial(self.port, msg, "Prologix", self._address)
 
     def read(self, ID):
         """Requests an answer from the instruments and returns it."""

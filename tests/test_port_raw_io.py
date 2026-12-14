@@ -95,6 +95,7 @@ class FakeSerial:
         self.data = bytearray(data)
         self.written: list[bytes] = []
         self.read_error: Exception | None = None
+        self.write_timeout: float | None = None
 
     def read(self, size: int = 1) -> bytes:
         """Return up to size bytes; like pyserial at a timeout, fewer bytes if no more arrive."""
