@@ -244,8 +244,8 @@ def test_prologix_resends_address_after_address_write_timeout(previous_address: 
     assert fake_serial.written == expected
 
 
-def test_prologix_keeps_address_after_command_write_timeout() -> None:
-    """If '++addr' was written and only the command times out, the controller is at the new address already."""
+def test_prologix_resends_address_after_command_write_timeout() -> None:
+    """If only the command times out, '++addr' is sent again, as the discarded output may have held it."""
     controller, fake_serial = make_prologix_controller()
     fake_serial.accepted_writes = 1  # '++addr 5' passes, the command blocks
 
@@ -255,4 +255,4 @@ def test_prologix_keeps_address_after_command_write_timeout() -> None:
 
     controller.write("*IDN?", "5")
 
-    assert fake_serial.written == [b"++addr 5\n", b"*IDN?\n"]
+    assert fake_serial.written == [b"++addr 5\n", b"++addr 5\n", b"*IDN?\n"]

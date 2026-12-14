@@ -1983,7 +1983,8 @@ class PrologixGPIBcontroller:
     def write(self, cmd: str = "", ID: str = "") -> None:
         """Send a non-empty command string to the Prologix controller, changing the GPIB address before if needed.
 
-        A WriteTimeoutError is raised if the controller does not accept the command in time.
+        A WriteTimeoutError is raised if the controller does not accept the command in time. The GPIB address is
+        then sent again before the next command.
         """
         if cmd != "":
             if ID == "" or cmd.startswith("++"):
@@ -1991,9 +1992,6 @@ class PrologixGPIBcontroller:
 
             else:
                 if self._current_gpib_ID != ID:
-                    # the address of the controller is unknown until '++addr' has been written
-                    self._current_gpib_ID = None
-
                     # set to current GPIB address
                     # calls 'write' again, but as the command starts with '++' will not lead to an endless iteration
                     self.write(f"++addr {ID}")
@@ -2010,7 +2008,12 @@ class PrologixGPIBcontroller:
                 msg = (cmd + "\n").encode(self.ID_port_properties[ID]["encoding"])
 
             # print("write:", msg)
-            write_serial(self.port, msg)
+            try:
+                write_serial(self.port, msg)
+            except WriteTimeoutError:
+                # the discarded output may have held '++addr', so the next command sends it again
+                self._current_gpib_ID = None
+                raise
 
     def read(self, ID):
         """Requests an answer from the instruments and returns it."""
