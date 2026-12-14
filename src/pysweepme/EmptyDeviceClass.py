@@ -539,7 +539,7 @@ class EmptyDevice:
 
         - A driver without get_identification(), or one whose get_identification() needs arguments, gives {} without
           a call.
-        - A get_identification() that raises an Exception gives {}; one debug line names the exception.
+        - A get_identification() that raises an Exception gives {}; one debug line, if it can be printed, names it.
         - An answer that is not a str gives {}.
 
         A driver overrides this only to report what its identification does not hold, e.g. its calibration record;
@@ -560,10 +560,12 @@ class EmptyDevice:
         try:
             identification = get_identification()
         except Exception as exception:  # noqa: BLE001 - an old driver's failing query must not stop the host
-            debug(
-                f"get_device_info: {type(self).__name__}.get_identification() raised "
-                f"{type(exception).__name__}: {exception}. No device info.",
-            )
+            # best effort: e.g. a stdout that cannot encode the message must not make this raise
+            with contextlib.suppress(Exception):
+                debug(
+                    f"get_device_info: {type(self).__name__}.get_identification() raised "
+                    f"{type(exception).__name__}: {exception}. No device info.",
+                )
             return {}
         if not isinstance(identification, str):
             return {}

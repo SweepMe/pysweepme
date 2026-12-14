@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
 import sys
 import textwrap
@@ -123,6 +124,20 @@ def test_the_default_gives_an_empty_dict_when_get_identification_raises(capsys: 
 
     assert Failing().get_device_info() == {}
     assert "Failing.get_identification() raised ConnectionError: port not open" in capsys.readouterr().out
+
+
+def test_the_default_gives_an_empty_dict_when_the_debug_line_cannot_be_printed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A debug line that stdout cannot encode does not keep a failing get_identification from giving {}."""
+
+    class Failing(EmptyDevice):
+        def get_identification(self) -> str:
+            msg = "\u043f\u043e\u0440\u0442 \u0437\u0430\u043a\u0440\u044b\u0442"  # "port closed" in Cyrillic
+            raise ConnectionError(msg)
+
+    stdout = io.TextIOWrapper(io.BytesIO(), encoding="cp1252", errors="strict")
+    monkeypatch.setattr(sys, "stdout", stdout)
+
+    assert Failing().get_device_info() == {}
 
 
 def test_the_default_does_not_call_a_get_identification_that_needs_arguments() -> None:
