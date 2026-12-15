@@ -1,4 +1,4 @@
-"""Tests of get_device_info: the default from get_identification, parse_identification, overrides and the keys."""
+"""Tests of get_instrument_info: the default from get_identification, parse_identification, overrides and the keys."""
 
 from __future__ import annotations
 
@@ -10,8 +10,8 @@ import textwrap
 from typing import TYPE_CHECKING
 
 from pysweepme.commands import command, describe_commands
-from pysweepme.device_info import CalibrationInfo, DeviceInfo, parse_identification
 from pysweepme.EmptyDeviceClass import EmptyDevice
+from pysweepme.instrument_info import CalibrationInfo, InstrumentInfo, parse_identification
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -31,7 +31,7 @@ class Plain(EmptyDevice):
 
 
 class Identifying(EmptyDevice):
-    """A released driver with a plain get_identification and no get_device_info of its own."""
+    """A released driver with a plain get_identification and no get_instrument_info of its own."""
 
     def __init__(self, answer: object = IDN) -> None:
         """Answer with the given identification."""
@@ -53,10 +53,10 @@ class Reporting(EmptyDevice):
         """Return the raw identification."""
         return f"{IDN}\n"
 
-    @command(returns=("device_info",), reads="state")
-    def get_device_info(self) -> DeviceInfo:
+    @command(returns=("instrument_info",), reads="state")
+    def get_instrument_info(self) -> InstrumentInfo:
         """Add the calibration record and a hardware revision to what the identification holds."""
-        info = super().get_device_info()
+        info = super().get_instrument_info()
         info["calibration"] = {"date": "2026-03-31", "due": "2027-03-31", "count": 7, "note": "CERT-0001"}
         info["extra"] = {"hardware_version": "B"}
         return info
@@ -93,25 +93,25 @@ def test_parse_keeps_only_what_is_certain() -> None:
 def test_without_get_identification_the_default_returns_an_empty_dict() -> None:
     """A driver without get_identification reports nothing, and every call gets a dict of its own."""
     device = Plain()
-    info = device.get_device_info()
+    info = device.get_instrument_info()
     assert info == {}
     info["model"] = "changed"
-    assert device.get_device_info() == {}
-    assert not Plain.is_function_overwritten("get_device_info")
+    assert device.get_instrument_info() == {}
+    assert not Plain.is_function_overwritten("get_instrument_info")
 
 
 def test_the_default_splits_the_drivers_own_identification() -> None:
     """A released driver reports its instrument through its get_identification, without a change."""
     device = Identifying()
-    assert device.get_device_info() == parse_identification(IDN)
+    assert device.get_instrument_info() == parse_identification(IDN)
     assert device.calls == 1
-    assert Identifying(" Maker,M2 ").get_device_info() == {"identification": "Maker,M2"}
+    assert Identifying(" Maker,M2 ").get_instrument_info() == {"identification": "Maker,M2"}
 
 
 def test_the_default_never_breaks_on_an_old_get_identification() -> None:
     """An answer that is no str, or an empty one, gives {}."""
     for answer in (None, 42, b"Maker Inc,M100,SN0001,1.2.3", ["Maker Inc"], ""):
-        assert Identifying(answer).get_device_info() == {}
+        assert Identifying(answer).get_instrument_info() == {}
 
 
 def test_the_default_gives_an_empty_dict_when_get_identification_raises(capsys: pytest.CaptureFixture[str]) -> None:
@@ -122,7 +122,7 @@ def test_the_default_gives_an_empty_dict_when_get_identification_raises(capsys: 
             msg = "port not open"
             raise ConnectionError(msg)
 
-    assert Failing().get_device_info() == {}
+    assert Failing().get_instrument_info() == {}
     assert "Failing.get_identification() raised ConnectionError: port not open" in capsys.readouterr().out
 
 
@@ -137,7 +137,7 @@ def test_the_default_gives_an_empty_dict_when_the_debug_line_cannot_be_printed(m
     stdout = io.TextIOWrapper(io.BytesIO(), encoding="cp1252", errors="strict")
     monkeypatch.setattr(sys, "stdout", stdout)
 
-    assert Failing().get_device_info() == {}
+    assert Failing().get_instrument_info() == {}
 
 
 def test_the_default_does_not_call_a_get_identification_that_needs_arguments() -> None:
@@ -153,9 +153,9 @@ def test_the_default_does_not_call_a_get_identification_that_needs_arguments() -
         def get_identification(self, channel: int = 1, *args: object, **kwargs: object) -> str:  # noqa: ARG002
             return IDN
 
-    assert Channels().get_device_info() == {}
+    assert Channels().get_instrument_info() == {}
     assert calls == []
-    assert Optional().get_device_info() == parse_identification(IDN)
+    assert Optional().get_instrument_info() == parse_identification(IDN)
 
 
 def test_the_default_leaves_an_undeclared_driver_undeclared() -> None:
@@ -166,16 +166,16 @@ def test_the_default_leaves_an_undeclared_driver_undeclared() -> None:
 
 
 def test_a_declared_override_is_a_state_reader() -> None:
-    """A driver's own get_device_info, declared with @command, is listed as a reader of the instrument's state."""
+    """A driver's own get_instrument_info, declared with @command, is listed as a reader of the instrument's state."""
     specs = {spec.name: spec for spec in describe_commands(Reporting())}
-    assert set(specs) == {"get_identification", "get_device_info"}
-    spec = specs["get_device_info"]
-    assert (spec.kind, spec.returns, spec.reads, spec.declared) == ("read", ("device_info",), "state", True)
+    assert set(specs) == {"get_identification", "get_instrument_info"}
+    spec = specs["get_instrument_info"]
+    assert (spec.kind, spec.returns, spec.reads, spec.declared) == ("read", ("instrument_info",), "state", True)
 
 
 def test_an_override_extends_the_default_and_is_ready_for_json() -> None:
     """An override that adds the calibration record keeps the identification keys; JSON round trip is equal."""
-    info = Reporting().get_device_info()
+    info = Reporting().get_instrument_info()
     assert info["identification"] == IDN
     assert info["serial_number"] == "SN0001"
     assert json.loads(json.dumps(info)) == info
@@ -184,16 +184,16 @@ def test_an_override_extends_the_default_and_is_ready_for_json() -> None:
 
 
 def test_the_keys_and_that_every_key_is_optional() -> None:
-    """DeviceInfo has the keys of the session format plus extra, and a driver may leave out any of them."""
+    """InstrumentInfo has the keys of the session format plus extra, and a driver may leave out any of them."""
     keys = {"manufacturer", "model", "identification", "serial_number", "firmware_version", "calibration", "extra"}
-    assert DeviceInfo.__optional_keys__ == keys
-    assert DeviceInfo.__required_keys__ == frozenset()
+    assert InstrumentInfo.__optional_keys__ == keys
+    assert InstrumentInfo.__required_keys__ == frozenset()
     assert CalibrationInfo.__optional_keys__ == {"date", "due", "count", "note"}
     assert CalibrationInfo.__required_keys__ == frozenset()
 
 
-def test_a_driver_that_imports_device_info_for_type_checkers_only(tmp_path: Path) -> None:
-    """A driver may import DeviceInfo under TYPE_CHECKING: it loads, and its override is described and called."""
+def test_a_driver_that_imports_instrument_info_for_type_checkers_only(tmp_path: Path) -> None:
+    """A driver may import InstrumentInfo under TYPE_CHECKING: it loads, and its override is described and called."""
     source = textwrap.dedent(
         '''
         from __future__ import annotations
@@ -204,13 +204,13 @@ def test_a_driver_that_imports_device_info_for_type_checkers_only(tmp_path: Path
         from pysweepme.EmptyDeviceClass import EmptyDevice
 
         if TYPE_CHECKING:
-            from pysweepme.device_info import DeviceInfo
+            from pysweepme.instrument_info import InstrumentInfo
 
         class Device(EmptyDevice):
             """A driver written as a separate module."""
 
-            @command(returns=("device_info",), reads="state")
-            def get_device_info(self) -> DeviceInfo:
+            @command(returns=("instrument_info",), reads="state")
+            def get_instrument_info(self) -> InstrumentInfo:
                 """Report the model."""
                 return {"model": "M100"}
         ''',
@@ -225,8 +225,8 @@ def test_a_driver_that_imports_device_info_for_type_checkers_only(tmp_path: Path
     try:
         spec.loader.exec_module(module)
         device = module.Device()
-        assert device.get_device_info() == {"model": "M100"}
-        described = next(spec for spec in describe_commands(device) if spec.name == "get_device_info")
+        assert device.get_instrument_info() == {"model": "M100"}
+        described = next(spec for spec in describe_commands(device) if spec.name == "get_instrument_info")
         assert (described.kind, described.reads) == ("read", "state")
     finally:
         del sys.modules["type_checking_driver"]

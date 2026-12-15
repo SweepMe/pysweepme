@@ -34,8 +34,8 @@ from . import (
     PortManager,
     Ports,
     commands,
-    device_info,
     driver_versions,
+    instrument_info,
 )
 
 if sys.platform == "win32":
@@ -71,12 +71,12 @@ __all__ = [
     "close_port",
     "commands",
     "debug",
-    "device_info",
     "driver_versions",
     "error",
     "get_driver",
     "get_path",
     "get_port",
+    "instrument_info",
     "load_source",
     "set_path",
 ]
