@@ -30,18 +30,30 @@ import os
 from configparser import ConfigParser
 from copy import deepcopy
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 from pysweepme.UserInterface import message_balloon, message_box, message_info, message_log
 
+from .ErrorMessage import debug
 from .FolderManager import getFoMa
+from .instrument_info import empty_instrument_info
 
 if TYPE_CHECKING:
     from collections.abc import Hashable
 
+    from pysweepme.instrument_info import InstrumentInfo
     from pysweepme.Ports import Port
 
 _config = ConfigParser()
+
+# The fields of an IEEE 488.2 identification (*IDN?), in their order, as parse_scpi_identification() fills them
+_ScpiIdentificationField = Literal["manufacturer", "model", "serial_number", "firmware_version"]
+_SCPI_IDENTIFICATION_FIELDS: tuple[_ScpiIdentificationField, ...] = (
+    "manufacturer",
+    "model",
+    "serial_number",
+    "firmware_version",
+)
 
 
 class EmptyDevice:
@@ -526,6 +538,84 @@ class EmptyDevice:
     def get_port(self) -> Port | None:
         """Get the port of the device."""
         return self.port
+
+    def get_instrument_info(self) -> InstrumentInfo:
+        """Return the instrument's identity, firmware and calibration; every key is present, None where not reported.
+
+        The default returns pysweepme.instrument_info.empty_instrument_info() with the stripped answer of the driver's
+        own get_identification() as `identification`, so every driver with a get_identification() reports at least
+        that without a change. It splits nothing and never asks the instrument itself, and it must never make a run
+        look broken: `identification` stays None for a driver without get_identification(), one whose
+        get_identification() needs arguments (it is not called), raises (one debug line, if it can be printed, names
+        the exception) or returns no str or an empty one.
+
+        A driver overrides this to report more. An SCPI driver starts from
+        self.parse_scpi_identification(self.get_identification()), any other driver from super().get_instrument_info()
+        or pysweepme.instrument_info.empty_instrument_info(); pysweepme.instrument_info has the rules. It is
+        deliberately not a @command here: a decorated method on EmptyDevice would make every driver count as one that
+        declares its commands. A driver declares its own override, e.g. with
+        @command(returns=("instrument_info",), reads="state", composite=True).
+        """
+        info = empty_instrument_info()
+        info["identification"] = self._identification_for_instrument_info()
+        return info
+
+    @staticmethod
+    def parse_scpi_identification(identification: str) -> InstrumentInfo:
+        """Return an InstrumentInfo with the fields of an IEEE 488.2 identification (*IDN?), for SCPI drivers.
+
+        It only parses the given text and never talks to the instrument. The result is a fresh template with
+        `identification` set to the stripped text. When the text consists of exactly four comma-separated fields,
+        they also become manufacturer, model, serial_number and firmware_version, each stripped; an empty field or "0"
+        stays None. Any other text gives identification alone, an empty one the template with everything None.
+
+        The default get_instrument_info() does not call it. An SCPI driver opts in with its own get_instrument_info():
+        info = self.parse_scpi_identification(self.get_identification()), then it sets the manufacturer as a fixed
+        text, adds what else it knows and returns info.
+
+        Args:
+            identification: The answer to *IDN?, e.g. "Rigol Technologies,DM3058,DM3L000000000,01.01.00.02.03.01".
+
+        Returns:
+            A fresh InstrumentInfo with every key, filled from the identification.
+        """
+        info = empty_instrument_info()
+        identification = identification.strip()
+        if not identification:
+            return info
+        info["identification"] = identification
+        fields = [field.strip() for field in identification.split(",")]
+        if len(fields) == len(_SCPI_IDENTIFICATION_FIELDS):
+            for key, value in zip(_SCPI_IDENTIFICATION_FIELDS, fields, strict=True):
+                if value and value != "0":
+                    info[key] = value
+        return info
+
+    def _identification_for_instrument_info(self) -> str | None:
+        """Return the stripped answer of the driver's get_identification(), or None where it cannot be had safely."""
+        get_identification = getattr(self, "get_identification", None)
+        if not callable(get_identification):
+            return None
+        try:
+            parameters = inspect.signature(get_identification).parameters.values()
+        except (TypeError, ValueError):
+            return None
+        variadic = (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)
+        if any(parameter.default is parameter.empty and parameter.kind not in variadic for parameter in parameters):
+            return None
+        try:
+            identification = get_identification()
+        except Exception as exception:  # noqa: BLE001 - an old driver's failing query must not stop the host
+            # best effort: e.g. a stdout that cannot encode the message must not make this raise
+            with contextlib.suppress(Exception):
+                debug(
+                    f"get_instrument_info: {type(self).__name__}.get_identification() raised "
+                    f"{type(exception).__name__}: {exception}. No identification.",
+                )
+            return None
+        if not isinstance(identification, str):
+            return None
+        return identification.strip() or None
 
     ## can be used by device class to be triggered by button find_Ports
     # def find_Ports(self):

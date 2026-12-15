@@ -21,7 +21,7 @@
 # SOFTWARE.
 
 
-__version__ = "1.6.1.7"
+__version__ = "1.6.1.8"
 
 import sys
 
@@ -35,6 +35,7 @@ from . import (
     Ports,
     commands,
     driver_versions,
+    instrument_info,
 )
 
 if sys.platform == "win32":
@@ -75,6 +76,7 @@ __all__ = [
     "get_driver",
     "get_path",
     "get_port",
+    "instrument_info",
     "load_source",
     "set_path",
 ]
