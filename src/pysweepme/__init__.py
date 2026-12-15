@@ -21,7 +21,7 @@
 # SOFTWARE.
 
 
-__version__ = "1.6.1.7"
+__version__ = "1.6.1.8"
 
 import sys
 
