@@ -30,7 +30,7 @@ import os
 from configparser import ConfigParser
 from copy import deepcopy
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 from pysweepme.UserInterface import message_balloon, message_box, message_info, message_log
 
@@ -45,6 +45,15 @@ if TYPE_CHECKING:
     from pysweepme.Ports import Port
 
 _config = ConfigParser()
+
+# The fields of an IEEE 488.2 identification (*IDN?), in their order, as parse_scpi_identification() fills them
+_ScpiIdentificationField = Literal["manufacturer", "model", "serial_number", "firmware_version"]
+_SCPI_IDENTIFICATION_FIELDS: tuple[_ScpiIdentificationField, ...] = (
+    "manufacturer",
+    "model",
+    "serial_number",
+    "firmware_version",
+)
 
 
 class EmptyDevice:
@@ -540,13 +549,46 @@ class EmptyDevice:
         get_identification() needs arguments (it is not called), raises (one debug line, if it can be printed, names
         the exception) or returns no str or an empty one.
 
-        A driver overrides this to report more, starting from super().get_instrument_info(); pysweepme.instrument_info
-        has the rules. It is deliberately not a @command here: a decorated method on EmptyDevice would make every
-        driver count as one that declares its commands. A driver declares its own override, e.g. with
-        @command(returns=("instrument_info",), reads="state").
+        A driver overrides this to report more. An SCPI driver starts from
+        self.parse_scpi_identification(self.get_identification()), any other driver from super().get_instrument_info()
+        or pysweepme.instrument_info.empty_instrument_info(); pysweepme.instrument_info has the rules. It is
+        deliberately not a @command here: a decorated method on EmptyDevice would make every driver count as one that
+        declares its commands. A driver declares its own override, e.g. with
+        @command(returns=("instrument_info",), reads="state", composite=True).
         """
         info = empty_instrument_info()
         info["identification"] = self._identification_for_instrument_info()
+        return info
+
+    @staticmethod
+    def parse_scpi_identification(identification: str) -> InstrumentInfo:
+        """Return an InstrumentInfo with the fields of an IEEE 488.2 identification (*IDN?), for SCPI drivers.
+
+        It only parses the given text and never talks to the instrument. The result is a fresh template with
+        `identification` set to the stripped text. When the text consists of exactly four comma-separated fields,
+        they also become manufacturer, model, serial_number and firmware_version, each stripped; an empty field or "0"
+        stays None. Any other text gives identification alone, an empty one the template with everything None.
+
+        The default get_instrument_info() does not call it. An SCPI driver opts in with its own get_instrument_info():
+        info = self.parse_scpi_identification(self.get_identification()), then it sets the manufacturer as a fixed
+        text, adds what else it knows and returns info.
+
+        Args:
+            identification: The answer to *IDN?, e.g. "Rigol Technologies,DM3058,DM3L000000000,01.01.00.02.03.01".
+
+        Returns:
+            A fresh InstrumentInfo with every key, filled from the identification.
+        """
+        info = empty_instrument_info()
+        identification = identification.strip()
+        if not identification:
+            return info
+        info["identification"] = identification
+        fields = [field.strip() for field in identification.split(",")]
+        if len(fields) == len(_SCPI_IDENTIFICATION_FIELDS):
+            for key, value in zip(_SCPI_IDENTIFICATION_FIELDS, fields, strict=True):
+                if value and value != "0":
+                    info[key] = value
         return info
 
     def _identification_for_instrument_info(self) -> str | None:

@@ -1,4 +1,4 @@
-"""Tests of get_instrument_info: the template, the default from get_identification, overrides and the keys."""
+"""Tests of get_instrument_info: the template, the default, the SCPI parser, overrides and the keys."""
 
 from __future__ import annotations
 
@@ -46,17 +46,17 @@ class Identifying(EmptyDevice):
 
 
 class Reporting(EmptyDevice):
-    """A driver that declares its commands and adds what its identification does not hold."""
+    """An SCPI driver that declares its commands, parses its identification and adds what it does not hold."""
 
     @command(returns=("identification",), reads="state")
     def get_identification(self) -> str:
         """Return the raw identification."""
         return f"{IDN}\n"
 
-    @command(returns=("instrument_info",), reads="state")
+    @command(returns=("instrument_info",), reads="state", composite=True)
     def get_instrument_info(self) -> InstrumentInfo:
-        """Add the manufacturer, the calibration record and an FPGA version to the default's answer."""
-        info = super().get_instrument_info()
+        """Parse the identification, set the fixed manufacturer, add the calibration record and an FPGA version."""
+        info = self.parse_scpi_identification(self.get_identification())
         info["manufacturer"] = "Maker"
         info["calibration"] = {"date": "2026-03-31", "due": "2027-03-31", "count": 7, "note": "CERT-0001"}
         info["extra"] = {"fpga_version": "2.1"}
@@ -153,8 +153,61 @@ def test_the_default_does_not_call_a_get_identification_that_needs_arguments() -
     assert Optional().get_instrument_info() == only_identification(IDN)
 
 
+def test_the_default_does_not_parse(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The default stores a four-field identification as it is, without calling parse_scpi_identification."""
+
+    def fail(identification: str) -> InstrumentInfo:
+        msg = f"parse_scpi_identification({identification!r}) was called"
+        raise AssertionError(msg)
+
+    monkeypatch.setattr(EmptyDevice, "parse_scpi_identification", staticmethod(fail))
+    assert Identifying(IDN).get_instrument_info() == only_identification(IDN)
+
+
+def test_parse_scpi_identification_gives_the_four_fields() -> None:
+    """Four comma-separated fields give their keys, each stripped, beside the stripped identification."""
+    expected = only_identification(IDN)
+    expected["manufacturer"] = "Maker Inc"
+    expected["model"] = "M100"
+    expected["serial_number"] = "SN0001"
+    expected["firmware_version"] = "1.2.3"
+    assert EmptyDevice.parse_scpi_identification(f"  {IDN}\r\n") == expected
+    assert EmptyDevice.parse_scpi_identification(" Maker Inc , M100,SN0001 ,1.2.3 ") == {
+        **expected,
+        "identification": "Maker Inc , M100,SN0001 ,1.2.3",
+    }
+
+
+def test_parse_scpi_identification_leaves_empty_and_zero_fields_none() -> None:
+    """A field of "0" or an empty field stays None; the others keep their spelling and leading zeros."""
+    info = EmptyDevice.parse_scpi_identification("Maker Inc,M100,0,")
+    assert (info["manufacturer"], info["model"], info["serial_number"], info["firmware_version"]) == (
+        "Maker Inc",
+        "M100",
+        None,
+        None,
+    )
+    assert EmptyDevice.parse_scpi_identification("maker,m1,0042,v1")["serial_number"] == "0042"
+
+
+def test_parse_scpi_identification_keeps_only_what_is_certain() -> None:
+    """Any other number of fields gives identification alone; an empty text gives the template."""
+    for identification in ("MS01 v1.3", "a,b,c", "a,b,c,d,e"):
+        assert EmptyDevice.parse_scpi_identification(identification) == only_identification(identification)
+    assert EmptyDevice.parse_scpi_identification("") == empty_instrument_info()
+    assert EmptyDevice.parse_scpi_identification(" \r\n") == empty_instrument_info()
+
+
+def test_parse_scpi_identification_returns_a_fresh_dictionary() -> None:
+    """Each call returns its own template, so a driver can fill it in place."""
+    first = EmptyDevice.parse_scpi_identification(IDN)
+    first["calibration"]["count"] = 3
+    assert EmptyDevice.parse_scpi_identification(IDN)["calibration"]["count"] is None
+    assert Plain().parse_scpi_identification(IDN) == EmptyDevice.parse_scpi_identification(IDN)
+
+
 def test_the_default_leaves_an_undeclared_driver_undeclared() -> None:
-    """The default is not a @command, so a driver without @command still lists its own public methods only."""
+    """The default and the parser are no @command, so a driver without @command lists its own methods only."""
     specs = describe_commands(Plain())
     assert [spec.name for spec in specs] == ["get_voltage"]
     assert specs[0].declared is False
@@ -168,12 +221,13 @@ def test_a_declared_override_is_a_state_reader() -> None:
     assert (spec.kind, spec.returns, spec.reads, spec.declared) == ("read", ("instrument_info",), "state", True)
 
 
-def test_an_override_extends_the_default_and_is_ready_for_json() -> None:
-    """An override keeps the identification and the None of what it does not set; a JSON round trip is equal."""
+def test_an_scpi_override_parses_sets_the_manufacturer_and_is_ready_for_json() -> None:
+    """The override keeps the parsed fields, overwrites the manufacturer, keeps None where it sets nothing."""
     info = Reporting().get_instrument_info()
     assert info["identification"] == IDN
     assert info["manufacturer"] == "Maker"
-    assert info["model"] is None
+    assert info["model"] == "M100"
+    assert info["serial_number"] == "SN0001"
     assert json.loads(json.dumps(info)) == info
     assert isinstance(json.loads(json.dumps(info))["calibration"]["count"], int)
     assert info["extra"] == {"fpga_version": "2.1"}

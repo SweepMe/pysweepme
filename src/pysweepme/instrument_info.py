@@ -30,10 +30,12 @@ The dictionary always has every key of InstrumentInfo, and its `calibration` eve
 the instrument does not report is None. empty_instrument_info() returns this template with nothing reported, a fresh
 copy on every call.
 
-Most drivers need nothing for it: EmptyDevice.get_instrument_info() returns the template with the stripped answer of
-the driver's own get_identification() as `identification`, and splits nothing. A driver overrides
-get_instrument_info() to report more; it starts from `super().get_instrument_info()` and sets what its instrument
-reports:
+EmptyDevice.get_instrument_info() returns the template with the stripped answer of the driver's own
+get_identification() as `identification`, and splits nothing. A driver overrides get_instrument_info() to report
+more. An SCPI driver starts from `self.parse_scpi_identification(self.get_identification())`, which also fills
+manufacturer, model, serial_number and firmware_version from the four comma-separated fields of IEEE 488.2 (*IDN?);
+any other driver starts from `super().get_instrument_info()`. Then it sets the manufacturer as a fixed text, so it is
+always spelled the same, and sets or overwrites what else its instrument reports:
 
 - A value the instrument does not report stays None, never "", "0" or a guess.
 - Every value is a string with surrounding whitespace removed and otherwise as the instrument reports it: no change of
