@@ -55,11 +55,12 @@ class Reporting(EmptyDevice):
 
     @command(returns=("instrument_info",), reads="state", composite=True)
     def get_instrument_info(self) -> InstrumentInfo:
-        """Parse the identification, set the fixed manufacturer, add the calibration record and an FPGA version."""
+        """Parse the identification, set the fixed manufacturer, add hardware version, calibration and FPGA version."""
         info = self.parse_scpi_identification(self.get_identification())
         info["manufacturer"] = "Maker"
+        info["hardware_version"] = "B"
         info["calibration"] = {"date": "2026-03-31", "due": "2027-03-31", "count": 7, "note": "CERT-0001"}
-        info["extra"] = {"fpga_version": "2.1"}
+        info["other"] = {"fpga_version": "2.1"}
         return info
 
 
@@ -71,20 +72,21 @@ def only_identification(identification: str) -> InstrumentInfo:
 
 
 def test_the_template_has_every_key_and_nothing_reported() -> None:
-    """Every value is None and extra is empty; every call returns new dictionaries, the nested ones included."""
+    """Every value is None and other is empty; every call returns new dictionaries, the nested ones included."""
     expected: InstrumentInfo = {
         "manufacturer": None,
         "model": None,
         "identification": None,
         "serial_number": None,
         "firmware_version": None,
+        "hardware_version": None,
         "calibration": {"date": None, "due": None, "count": None, "note": None},
-        "extra": {},
+        "other": {},
     }
     info = empty_instrument_info()
     assert info == expected
     info["calibration"]["count"] = 3
-    info["extra"]["fpga_version"] = "2.1"
+    info["other"]["fpga_version"] = "2.1"
     assert empty_instrument_info() == expected
 
 
@@ -230,12 +232,22 @@ def test_an_scpi_override_parses_sets_the_manufacturer_and_is_ready_for_json() -
     assert info["serial_number"] == "SN0001"
     assert json.loads(json.dumps(info)) == info
     assert isinstance(json.loads(json.dumps(info))["calibration"]["count"], int)
-    assert info["extra"] == {"fpga_version": "2.1"}
+    assert info["hardware_version"] == "B"
+    assert info["other"] == {"fpga_version": "2.1"}
 
 
 def test_every_key_is_required() -> None:
     """InstrumentInfo and CalibrationInfo have the documented keys, all of them always present."""
-    keys = {"manufacturer", "model", "identification", "serial_number", "firmware_version", "calibration", "extra"}
+    keys = {
+        "manufacturer",
+        "model",
+        "identification",
+        "serial_number",
+        "firmware_version",
+        "hardware_version",
+        "calibration",
+        "other",
+    }
     assert InstrumentInfo.__required_keys__ == keys
     assert InstrumentInfo.__optional_keys__ == frozenset()
     assert CalibrationInfo.__required_keys__ == {"date", "due", "count", "note"}

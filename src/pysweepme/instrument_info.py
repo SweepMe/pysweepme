@@ -22,9 +22,9 @@
 
 """The dictionary that a driver's get_instrument_info() returns.
 
-It says who made the instrument, what it is, how it identifies itself, which serial number and firmware it has, and
-what it stores about its calibration. A host - a SweepMe! run, Instrument Control or a script - calls
-`device.get_instrument_info()` after connect() and stores the answer as it is.
+It says who made the instrument, what it is, how it identifies itself, which serial number, firmware and hardware
+version it has, and what it stores about its calibration. A host - a SweepMe! run, Instrument Control or a script -
+calls `device.get_instrument_info()` after connect() and stores the answer as it is.
 
 The dictionary always has every key of InstrumentInfo, and its `calibration` every key of CalibrationInfo; a value
 the instrument does not report is None. empty_instrument_info() returns this template with nothing reported, a fresh
@@ -42,8 +42,8 @@ always spelled the same, and sets or overwrites what else its instrument reports
   case or spelling, a numeric serial number becomes "123" with leading zeros kept. The one number is the calibration
   count, an int.
 - Dates are ISO 8601 (YYYY-MM-DD); the driver converts the instrument's format. A date it cannot read unambiguously
-  goes into `extra` as reported instead. `calibration` holds only what the instrument itself stores.
-- Everything else the instrument reports goes into `extra`, e.g. a hardware revision or an FPGA version, as strings
+  goes into `other` as reported instead. `calibration` holds only what the instrument itself stores.
+- Everything else the instrument reports goes into `other`, e.g. an FPGA version or an installed option, as strings
   under snake_case names. It is not standardized: a host decides what it stores of it.
 
 So the dictionary is ready for JSON as it is. Because a TypedDict is a plain dict at run time, a driver can import
@@ -90,15 +90,18 @@ class InstrumentInfo(TypedDict):
     firmware_version: str | None
     """The firmware version as the instrument reports it."""
 
+    hardware_version: str | None
+    """The hardware version or revision as the instrument reports it, e.g. "v1.3"."""
+
     calibration: CalibrationInfo
     """The instrument's own calibration record: date, due, count and note."""
 
-    extra: dict[str, str]
+    other: dict[str, str]
     """Everything else the instrument reports, as strings under snake_case names, e.g. {"fpga_version": "2.1"}."""
 
 
 def empty_instrument_info() -> InstrumentInfo:
-    """Return the InstrumentInfo of an instrument that reports nothing: every value None, `extra` empty.
+    """Return the InstrumentInfo of an instrument that reports nothing: every value None, `other` empty.
 
     Every call returns a new dictionary, so a driver can fill it in place.
 
@@ -111,6 +114,7 @@ def empty_instrument_info() -> InstrumentInfo:
         "identification": None,
         "serial_number": None,
         "firmware_version": None,
+        "hardware_version": None,
         "calibration": {"date": None, "due": None, "count": None, "note": None},
-        "extra": {},
+        "other": {},
     }
